@@ -20,7 +20,7 @@ About 15 minutes, all on free plans.
 | --- | --- |
 | **Accounts** | GitHub and Cloudflare, both free |
 | **On the PC you play on** | Python 3.11+ and Node.js 20+ (for `npx wrangler`) |
-| **Minecraft** | Java Edition 26.2 with [Fabric Loader](https://fabricmc.net/use/installer/) and [Fabric API](https://modrinth.com/mod/fabric-api) |
+| **Minecraft** | Java Edition 26.4 with [Fabric Loader](https://fabricmc.net/use/installer/) and [Fabric API](https://modrinth.com/mod/fabric-api) |
 | **Optional** | the [gh CLI](https://cli.github.com/), so the wizard can set repository variables and secrets itself; Java 25+ for the logout map (the Minecraft launcher's own Java is found automatically) |
 
 ## Start your own and deploy
@@ -71,7 +71,7 @@ It asks before each step, and it's safe to run again:
 2. **The Worker:** deploys it with wrangler. A browser opens to log in to Cloudflare the first time.
 3. **Secrets:** generates the push token and stores it as a Worker secret and in `agent/config.toml` (gitignored).
 4. **GitHub:** sets the repository variables if `gh` is installed, otherwise prints them.
-5. **The agent:** installs its Python packages into `agent/.venv` and starts it at login (a scheduled task on Windows, launchd on macOS, a systemd user service on Linux). On Windows it also gets a tray icon, next to the clock — see [the tray icon](#the-tray-icon).
+5. **The agent:** installs its Python packages into `agent/.venv` and starts it at login (a scheduled task on Windows, launchd on macOS, a systemd user service on Linux). On Windows and Linux it also gets a tray icon, next to the clock — see [the tray icon](#the-tray-icon).
 6. **The mod:** downloads the jar from your latest release into your `mods` folder.
 7. **Invite:** creates the invite key and prints your invite link.
 
@@ -122,7 +122,7 @@ Push to `main`, or re-run **Actions → Deploy site**. Then open the invite link
 | `python agent/agent.py --once` | Collect and push once |
 | `python agent/agent.py --tray` | Run it with the tray icon |
 
-Useful flags: `--rotate` (replace the push token and invite key during guided setup), `--yes` (accept every default), `--dry-run` (change nothing).
+Useful flags: `--rotate` (replace the push token and invite key during guided setup), `--yes` (accept every default), `--dry-run` (change nothing), `--no-tray` (start the agent without its tray icon).
 
 ## The tray icon
 
@@ -132,11 +132,26 @@ its menu shows who's in game and where, the day's play time, CPU and GPU, when t
 whether a map render or a frame publish is running. It can open the status page, open the log, push right now,
 and quit the agent.
 
-`python setup.py` turns it on for you on Windows, where it needs nothing but Python. Elsewhere pystray needs a
-backend your system provides (pyobjc on macOS, GTK or AppIndicator bindings on Linux), so it's a separate
-`agent/requirements-tray.txt` rather than part of the agent's requirements. Without it the agent logs one line
-and carries on with no icon. To go back to no icon on Windows:
-`powershell -ExecutionPolicy Bypass -File agent\install-windows.ps1 -NoTray`.
+`python setup.py` turns it on for you on Windows, where it needs nothing but Python, and on Linux, where it
+needs two packages from your distribution:
+
+| Distribution | Install |
+| --- | --- |
+| Debian, Ubuntu | `sudo apt install python3-gi gir1.2-ayatanaappindicator3-0.1` |
+| Fedora | `sudo dnf install python3-gobject libayatana-appindicator-gtk3` |
+| Arch | `sudo pacman -S python-gobject libayatana-appindicator` |
+
+With those in place, `python setup.py autostart` starts the agent with your desktop session and puts the icon
+in the panel. GNOME only shows tray icons with the
+[AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/), which Ubuntu has
+built in. On a desktop that doesn't start systemd's `graphical-session.target` (many plain window managers),
+setup keeps the agent starting at login with no icon; start `agent/.venv/bin/python agent/agent.py --tray`
+from the window manager's own autostart for one. Quit in the icon's menu stops the agent until you next log
+in, or until `python setup.py restart`.
+
+On macOS pystray needs pyobjc, so there it stays a separate `agent/requirements-tray.txt` you install
+yourself. Wherever the icon can't be shown the agent logs one line and carries on without it. To go back to
+no icon: `python setup.py autostart --no-tray`.
 
 ## Deploying the Worker from GitHub
 
@@ -206,5 +221,5 @@ Take the jar from your Releases, or build it with `cd mod && ./gradlew build` (J
 | "The machine went quiet" | No push for 90 seconds: the agent stopped or the PC is off. Check `agent/agent.log`. |
 | No frame or panorama | The mod isn't installed or loaded. Check that `.minecraft/mc-status/latest.png` is being written. |
 | Map button missing | No logout map rendered yet, or `map.render_on_logout` is off, or `map` isn't allowed in the github-pages environment. |
-| No tray icon, and `agent.log` says "no tray icon" | pystray isn't installed in `agent/.venv`. `agent\.venv\Scripts\pip install -r agent\requirements-tray.txt`, then `python setup.py restart`. |
+| No tray icon, and `agent.log` says "no tray icon" | pystray isn't installed in `agent/.venv`. `agent\.venv\Scripts\pip install -r agent\requirements-tray.txt`, then `python setup.py restart`. On Linux, install [the two packages](#the-tray-icon) and run `python setup.py autostart` again. |
 | wrangler asks to paste a secret | Some terminals make wrangler ignore piped input. The wizard puts the value on your clipboard: paste, press Enter, and it clears the clipboard afterwards. |

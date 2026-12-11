@@ -174,7 +174,7 @@ final class ServerActions {
 		};
 		ServerLevel level = server.overworld();
 		CommandSourceStack source = new CommandSourceStack(collector, Vec3.ZERO, Vec2.ZERO, level, LevelBasedPermissionSet.OWNER,
-			"Web admin", Component.literal("Web admin"), server, null)
+			Component.literal("Web admin"), server)
 			.withCallback((success, result) -> succeeded[0] |= success);
 		server.getCommands().performPrefixedCommand(source, command);
 		finish(id, succeeded[0], lines.isEmpty() ? (succeeded[0] ? "Done." : "Failed.") : String.join("\n", lines));

@@ -9,7 +9,7 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.platform.Window;
-import com.mojang.blaze3d.systems.CommandEncoder;
+import com.mojang.renderpearl.api.commands.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
@@ -106,7 +106,7 @@ final class PanoramaCapture {
 				player.xRotO = pitch;
 				renderer.update(DeltaTracker.ONE);
 				renderer.extract(DeltaTracker.ONE, true);
-				renderer.renderLevel(DeltaTracker.ONE);
+				renderer.renderLevel();
 				// Copy out before the next face draws over the main target.
 				//
 				// A straight copy, not blitAndBlendToTexture: that blends using the
@@ -117,7 +117,7 @@ final class PanoramaCapture {
 				// On screen you never see it, because nothing blends the frame there.
 				// The main target is FACE×FACE for the duration, so no scaling is
 				// needed and the copy is exact.
-				faces[face] = new TextureTarget("mc-status panorama " + face, FACE, FACE, false, main.getColorTexture().getFormat());
+				faces[face] = new TextureTarget("mc-status panorama " + face, FACE, FACE, main.getColorTexture().getFormat(), null);
 				encoder.copyTextureToTexture(main.getColorTexture(), faces[face].getColorTexture(), 0, 0, 0, 0, 0, FACE, FACE);
 			}
 		} catch (RuntimeException err) {

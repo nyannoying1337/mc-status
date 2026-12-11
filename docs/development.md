@@ -137,7 +137,7 @@ The **Release mod** workflow builds the jar and attaches it to a GitHub release.
 
 ## Updating to a new Minecraft version
 
-1. **Mod:** update `minecraft_version`, `loader_version`, `loom_version` and `fabric_api_version` in `mod/gradle.properties` (current values on [fabricmc.net/develop](https://fabricmc.net/develop)), then fix what no longer compiles.
+1. **Mod:** update `minecraft_version`, `loader_version`, `loom_version` and `fabric_api_version` in `mod/gradle.properties` (current values on [fabricmc.net/develop](https://fabricmc.net/develop)), then fix what no longer compiles. A newer Loom can ask for a newer Gradle: it says which, and the version is the `distributionUrl` in `mod/gradle/wrapper/gradle-wrapper.properties`. Bump `minecraft` and `fabricloader` in `fabric.mod.json` to match, and `version`, so the jar for the new game can be told from the old one.
 2. **Page assets:** bump `MC_VERSION` in `site/build_assets.py`.
 3. **RCON durability table:** regenerate `agent/max_durability.json` with `agent/update_durability.py`.
 4. **Map:** check whether BlueMap needs a newer `BLUEMAP_VERSION` in `map/render.py`, and check the live markers afterwards.

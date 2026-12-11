@@ -1,11 +1,11 @@
 package mcstatus;
 
-import com.mojang.blaze3d.buffers.GpuBuffer;
-import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.platform.NativeImage;
-import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.GpuTexture;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.textures.GpuTexture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Util;
 import org.lwjgl.system.MemoryUtil;
@@ -44,8 +44,9 @@ final class GpuReadback {
 		long[] issuedNs = new long[1];
 		// Only the time spent here and in onReady blocks the render thread; the
 		// frames the GPU takes to finish the copy in between don't.
-		device.createCommandEncoder().copyTextureToBuffer(texture, buffer, 0L,
-			() -> onReady(buffer, width, height, issuedNs[0], done), 0);
+		device.createCommandEncoder().copyTextureToBuffer(texture, buffer, 0L, 0);
+		// run once the GPU has got that far, the way the game's own screenshots wait
+		RenderSystem.queueFencedTask(() -> onReady(buffer, width, height, issuedNs[0], done));
 		issuedNs[0] = System.nanoTime() - started;
 		return true;
 	}

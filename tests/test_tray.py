@@ -170,3 +170,44 @@ agent.loop({"agent": {"interval_seconds": 1}}, {}, once=True, icon=icon)
 logging.disable(logging.NOTSET)
 assert icon.status["error"] == "no worker" and tray.condition(icon.status) == tray.BROKEN
 print("LOOP TESTS PASSED")
+
+# ============================================================ no desktop to put the icon on
+
+import types  # noqa: E402
+
+class NoDisplay:
+    """pystray as it is on a session without a display: it imports, and fails later."""
+    SEPARATOR = object()
+    def __init__(self, *args, **kwargs): pass
+    def run(self, setup=None): raise RuntimeError("cannot open display")
+    def stop(self): pass
+
+fake = types.ModuleType("pystray")
+fake.MenuItem = lambda *args, **kwargs: None
+fake.Menu = NoDisplay
+fake.Icon = NoDisplay
+sys.modules["pystray"] = fake
+ran = []
+logging.disable(logging.CRITICAL)
+assert tray.Tray({}).run(lambda: ran.append(True)) == 0
+logging.disable(logging.NOTSET)
+assert ran == [True], "an icon that cannot be shown still leaves the agent pushing"
+del sys.modules["pystray"]
+
+# ============================================================ the Linux service
+
+sys.path.insert(0, str(HERE.parent))
+import setup  # noqa: E402
+
+with_icon, without = setup.systemd_unit(True), setup.systemd_unit(False)
+assert "--tray" in with_icon and "--tray" not in without
+# the icon needs the desktop: started with the session, not before there is a display
+assert "WantedBy=graphical-session.target" in with_icon and "PartOf=graphical-session.target" in with_icon
+assert "After=network-online.target graphical-session.target" in with_icon
+assert "WantedBy=default.target" in without and "graphical-session" not in without
+# Quit in the menu must not be undone by systemd; a headless agent has no Quit
+assert "Restart=on-failure" in with_icon and "Restart=always" in without
+for unit in (with_icon, without):
+    sections = [line for line in unit.splitlines() if line.startswith("[")]
+    assert sections == ["[Unit]", "[Service]", "[Install]"] and "\n\n\n" not in unit
+print("LINUX SERVICE TESTS PASSED")

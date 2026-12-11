@@ -79,7 +79,7 @@ export function demoStatus({ loggedOut = false, have = { frames: true, panorama:
       },
       offhand: item("totem_of_undying", 1, 0),
       mods: [
-        { id: "fabric-api", name: "Fabric API", version: "0.160.0+26.2" },
+        { id: "fabric-api", name: "Fabric API", version: "0.169.3+26.4" },
         { id: "sodium", name: "Sodium", version: "0.6.13" },
         { id: "iris", name: "Iris Shaders", version: "1.8.8" },
         { id: "create", name: "Create", version: "6.0.4" },

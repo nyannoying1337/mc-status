@@ -1,7 +1,7 @@
 """The agent's tray icon: what it's doing, and the few things worth a click.
 
 The agent has no window of its own — on Windows it's a scheduled task on
-pythonw.exe — which is right up until you want to know whether it's still
+pythonw.exe, on Linux a systemd user service — which is right up until you want to know whether it's still
 pushing. `agent.py --tray` puts a small block next to the clock instead: green
 while you're in game, grey while you're away, red when the last push failed, with
 the numbers you'd otherwise open the page for in its menu.
@@ -182,6 +182,7 @@ class Tray:
         self.stopping = threading.Event()
         self.push_now = threading.Event()
         self._icon = None
+        self._loop_started = False
 
     # ---- read by the push loop
 
@@ -242,11 +243,40 @@ class Tray:
         except Exception as err:
             # A missing tray backend is not a reason to stop reporting. This runs
             # as a login task: dying here would take the status page down with it.
-            log.error("no tray icon (%s) — running without one. Install it with "
-                      "`pip install -r agent/requirements-tray.txt`.", err)
+            # pystray picks its backend on import, so on Linux a session with no
+            # display fails here too, with the package installed
+            hint = (" Install it with `pip install -r agent/requirements-tray.txt`."
+                    if isinstance(err, ModuleNotFoundError) else "")
+            log.error("no tray icon (%s) — running without one.%s", err, hint)
             loop()
             return 0
 
+        # Everything from here needs a desktop, and can find there isn't one only
+        # now: a session with no display, a panel that went away. Same answer as a
+        # missing package, unless the loop already ran under the icon.
+        try:
+            self._icon = self._build(pystray)
+            # pystray runs `setup` in its own thread once the icon is up, which is both
+            # where the push loop belongs and what keeps the first redraw from landing
+            # before there is an icon to redraw. run() holds this thread until Quit.
+            self._icon.run(setup=lambda icon: self._start(icon, loop))
+        except Exception as err:
+            if self._loop_started:
+                if not self.stopping.is_set():
+                    raise
+                # pystray tidies up on the way out, and on Linux that asks a
+                # notification service a bare desktop doesn't have. The agent is
+                # done either way; an error exit would have systemd start it again.
+                log.info("tray icon would not stop cleanly: %s", err)
+                return 0
+            log.error("no tray icon (%s) — running without one", err)
+            self._icon = None
+            loop()
+            return 0
+        self.stopping.set()
+        return 0
+
+    def _build(self, pystray):
         items = [
             pystray.MenuItem(_line(self.status, index), None, enabled=False,
                              visible=_has_line(self.status, index))
@@ -259,17 +289,10 @@ class Tray:
             items.append(pystray.MenuItem("Open the log", self._open_log))
         items += [pystray.MenuItem("Push now", self._push_now), pystray.Menu.SEPARATOR,
                   pystray.MenuItem("Quit", self._quit)]
-
-        self._icon = pystray.Icon("mc-status", icon_image(self.status), tooltip(self.status),
-                                  pystray.Menu(*items))
-        # pystray runs `setup` in its own thread once the icon is up, which is both
-        # where the push loop belongs and what keeps the first redraw from landing
-        # before there is an icon to redraw. run() holds this thread until Quit.
-        self._icon.run(setup=lambda icon: self._start(icon, loop))
-        self.stopping.set()
-        return 0
+        return pystray.Icon("mc-status", icon_image(self.status), tooltip(self.status), pystray.Menu(*items))
 
     def _start(self, icon, loop) -> None:
+        self._loop_started = True
         icon.visible = True  # pystray only does this itself when there is no setup
         try:
             loop()
