@@ -28,6 +28,15 @@ jobs:
         with:
           java-version: '25'
           distribution: 'microsoft'
+          # Maven Central refuses some of GitHub's runners outright (429 on every
+          # request, for as long as the job lives), and one refused POM fails the
+          # build. With Gradle's downloads cached, a build only asks Maven Central
+          # for what changed since the last one, which is usually nothing.
+          cache: gradle
+          cache-dependency-path: |
+            mod/*.gradle
+            mod/gradle.properties
+            mod/gradle/wrapper/gradle-wrapper.properties
       - run: chmod +x ./gradlew && ./gradlew build
       - id: version
         run: echo "value=$(sed -n 's/^version=//p' gradle.properties)" >> "$GITHUB_OUTPUT"
