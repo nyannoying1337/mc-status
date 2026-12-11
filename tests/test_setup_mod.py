@@ -1,0 +1,108 @@
+"""setup.py's mod install: which instances get the jar, and what it does there.
+
+No launcher is needed: each one's instance is a folder with the one file setup
+reads from it.
+"""
+import json, sys, tempfile, zipfile
+from pathlib import Path
+
+HERE = Path(__file__).parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parent / "agent"))
+import common, setup  # noqa: E402
+
+tmp = Path(tempfile.mkdtemp())
+launchers = tmp / "launchers"
+vanilla = tmp / ".minecraft"
+prism_fabric = launchers / "PrismLauncher" / "instances" / "Performance" / "minecraft"
+prism_old = launchers / "PrismLauncher" / "instances" / "Old pack" / "minecraft"
+curse = launchers / "curseforge" / "minecraft" / "Instances" / "All the Mods"
+ftb = launchers / ".ftba" / "instances" / "3f2a"
+unknown = launchers / "ModrinthApp" / "profiles" / "Mystery"
+for folder in (prism_fabric, prism_old, curse, ftb, unknown):
+    folder.mkdir(parents=True)
+
+def prism_pack(folder, version, loader_uid):
+    parts = [{"uid": "net.minecraft", "version": version}]
+    if loader_uid:
+        parts.append({"uid": loader_uid, "version": "1"})
+    (folder.parent / "mmc-pack.json").write_text(json.dumps({"components": parts, "formatVersion": 1}))
+
+prism_pack(prism_fabric, "26.4", "net.fabricmc.fabric-loader")
+prism_pack(prism_old, "26.2", "net.fabricmc.fabric-loader")
+(curse / "minecraftinstance.json").write_text(json.dumps({"gameVersion": "1.20.1", "baseModLoader": {"name": "forge-47.2.0"}}))
+(ftb / "instance.json").write_text(json.dumps({"mcVersion": "1.21.1", "modLoader": "1.21.1-neoforge-21.1.90"}))
+
+# ---- what an instance is
+assert setup.instance_info(prism_fabric) == ("26.4", "Fabric")
+assert setup.instance_info(curse) == ("1.20.1", "Forge")
+assert setup.instance_info(ftb) == ("1.21.1", "NeoForge")          # not "Forge": the longer name is looked for first
+assert setup.instance_info(unknown) == (None, None)
+(tmp / "x").mkdir()
+prism_pack(tmp / "x" / "minecraft", "26.4", None)
+assert setup.instance_info(tmp / "x" / "minecraft") == ("26.4", "no mod loader")
+
+# ---- what the jar asks for
+jar = tmp / "mc-status-9.9.9.jar"
+with zipfile.ZipFile(jar, "w") as archive:
+    archive.writestr("fabric.mod.json", json.dumps({"depends": {"minecraft": "~26.4"}}))
+assert setup.mod_game_version(jar) == "26.4"
+assert setup.mod_game_version(tmp / "missing.jar") is None
+
+assert setup.mod_fits(prism_fabric, "26.4") is True
+assert setup.mod_fits(prism_old, "26.4") is False                  # right loader, other game version
+assert setup.mod_fits(curse, "26.4") is False and setup.mod_fits(ftb, "26.4") is False
+assert setup.mod_fits(tmp / "x" / "minecraft", "26.4") is False    # vanilla instance: nothing loads mods
+assert setup.mod_fits(unknown, "26.4") is None                     # can't tell: offered, not ruled out
+prism_pack(prism_fabric, "26.4.1", "net.fabricmc.fabric-loader")
+assert setup.mod_fits(prism_fabric, "26.4") is True                # a patch release of the same version
+prism_pack(prism_fabric, "26.41", "net.fabricmc.fabric-loader")
+assert setup.mod_fits(prism_fabric, "26.4") is False
+prism_pack(prism_fabric, "26.4", "net.fabricmc.fabric-loader")
+
+# ---- the agent finds all of them, the FTB App's included
+common._data_dirs = lambda: [launchers]
+setup.load_config = lambda: {"source": {"game_dir": str(vanilla)}}
+folders = setup.game_folders()
+assert folders[0] == vanilla and {prism_fabric, prism_old, curse, ftb, unknown} <= set(folders)
+
+# ---- which ones get the jar
+asked = []
+def answer(reply):
+    def ask(question, default=""):
+        asked.append(default)
+        return reply if reply is not None else default
+    setup.ask = ask
+said = []
+setup.say = lambda text="": said.append(text)
+
+answer(None)  # first install, nothing anywhere: the first folder that can load it
+assert setup.choose_mod_folders(folders, "26.4") == [prism_fabric], "the launcher's folder doesn't exist; Prism's fits"
+assert any("won't load here" in line and "All the Mods" in line for line in said)
+assert any("doesn't exist yet" in line for line in said)
+
+answer("all")  # everything that isn't known to be unable to load it
+assert setup.choose_mod_folders(folders, "26.4") == [vanilla, prism_fabric, unknown]
+
+index = {folder: str(folders.index(folder) + 1) for folder in folders}
+answer(f"{index[prism_fabric]}, {index[unknown]} {index[unknown]} 99 nonsense")
+assert setup.choose_mod_folders(folders, "26.4") == [prism_fabric, unknown]
+answer(index[curse])  # asked for by number: the warning was shown, the choice is theirs
+assert setup.choose_mod_folders(folders, "26.4") == [curse]
+assert setup.choose_mod_folders([vanilla], "26.4") == [vanilla]    # one folder: nothing to ask
+
+# ---- installing, and updating
+(prism_fabric / "mods").mkdir()
+(prism_fabric / "mods" / "mc-status-1.5.0.jar").write_text("old")
+(prism_fabric / "mods" / "sodium.jar").write_text("someone else's")
+setup.install_mod_jar(jar, jar.name, [prism_fabric, unknown])
+assert sorted(path.name for path in (prism_fabric / "mods").iterdir()) == ["mc-status-9.9.9.jar", "sodium.jar"]
+assert (unknown / "mods" / "mc-status-9.9.9.jar").read_bytes() == jar.read_bytes()
+
+(curse / "mods").mkdir()
+(curse / "mods" / "mc-status-1.0.0.jar").write_text("put there by hand")
+asked.clear()
+answer(None)  # an update: the default is every instance that has the jar and can load it
+assert setup.choose_mod_folders(folders, "26.4") == [prism_fabric, unknown]
+assert asked[-1] == f"{index[prism_fabric]},{index[unknown]}"
+print("ALL SETUP MOD TESTS PASSED")
