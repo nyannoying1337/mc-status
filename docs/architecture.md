@@ -88,7 +88,7 @@ A loop that runs every 10 seconds while you play and every 60 seconds otherwise.
 It runs at login via a Windows scheduled task, a launchd agent or a systemd user service (`setup.py autostart`),
 with no console of its own. On Windows that means every program it starts — `git`, `java` — would be handed a
 console window, which is why `agent/common.py` and `map/render.py` pass `CREATE_NO_WINDOW` to every subprocess:
-a logout used to throw half a dozen terminals on the desktop. `--tray` (`agent/tray.py`, the default on Windows)
+a logout used to throw half a dozen terminals on the desktop. `--tray` (`agent/tray.py`, the default on Windows and, where the desktop can show one, on Linux)
 puts a small block next to the clock instead: green in game, grey away, red when the last push failed, with the
 player, the day's play time, CPU and GPU, the last push and any running render in its menu.
 

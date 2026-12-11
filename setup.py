@@ -41,9 +41,11 @@ CONFIG = AGENT / "config.toml"
 EXAMPLE = AGENT / "config.example.toml"
 WRANGLER = ["npx", "--yes", "wrangler@4"]
 TASK_NAME = "mc-status agent"
+SYSTEMD_UNIT = "mc-status-agent.service"
 
 DRY_RUN = False
 ASSUME_YES = False
+NO_TRAY = False
 
 # never crash on a console that can't show a character
 if hasattr(sys.stdout, "reconfigure"):
@@ -243,13 +245,123 @@ def install_agent_requirements() -> None:
         run([sys.executable, "-m", "venv", str(venv)])
     run([str(python), "-m", "pip", "install", "--quiet", "--upgrade", "-r", str(AGENT / "requirements.txt")])
     if os.name == "nt":
-        # The tray icon. Windows only by default: it is where the agent runs with
-        # no console at all, and where pystray needs nothing but ctypes. The agent
-        # runs fine without it, so a failure here is worth a line and no more.
+        # The tray icon. On Windows the agent runs with no console at all, and
+        # pystray needs nothing but ctypes. The agent runs fine without it, so a
+        # failure here is worth a line and no more.
         tray = run([str(python), "-m", "pip", "install", "--quiet", "--upgrade",
                     "-r", str(AGENT / "requirements-tray.txt")], capture=True)
         if tray.returncode:
             say("Couldn't install the tray icon's package — the agent will run without an icon.")
+    elif sys.platform.startswith("linux") and not NO_TRAY:
+        install_linux_tray(venv, python)
+
+
+# What pystray draws the icon with on Linux. PyGObject and the indicator library
+# come from the distribution: built from pip they need a compiler and a page of
+# headers, and every desktop that has a tray has these packaged.
+LINUX_TRAY_CHECK = """
+import gi
+gi.require_version("Gtk", "3.0")
+for name in ("AyatanaAppIndicator3", "AppIndicator3"):
+    try:
+        gi.require_version(name, "0.1")
+        break
+    except ValueError:
+        pass
+else:
+    raise SystemExit("no AppIndicator library")
+# found, not imported: importing pystray opens the display, and setup may well be
+# run over SSH
+import importlib.util
+if importlib.util.find_spec("pystray") is None:
+    raise SystemExit("no pystray")
+"""
+LINUX_TRAY_PACKAGES = (
+    ("apt", "sudo apt install python3-gi gir1.2-ayatanaappindicator3-0.1"),
+    ("dnf", "sudo dnf install python3-gobject libayatana-appindicator-gtk3"),
+    ("pacman", "sudo pacman -S python-gobject libayatana-appindicator"),
+    ("zypper", "sudo zypper install python3-gobject typelib-1_0-AyatanaAppIndicator3-0_1"),
+)
+
+
+def linux_tray_works() -> bool:
+    """Whether agent/.venv can draw a tray icon."""
+    python = agent_python()
+    if DRY_RUN or not python.exists():
+        return False
+    return subprocess.run([str(python), "-c", LINUX_TRAY_CHECK], capture_output=True).returncode == 0
+
+
+def install_linux_tray(venv: Path, python: Path) -> None:
+    tray = run([str(python), "-m", "pip", "install", "--quiet", "--upgrade",
+                "-r", str(AGENT / "requirements-tray.txt")], capture=True)
+    if tray.returncode:
+        say("Couldn't install the tray icon's package — the agent will run without an icon.")
+        return
+    if DRY_RUN or linux_tray_works():
+        return
+    # The distribution's PyGObject is installed for the system Python, and a venv
+    # doesn't look there unless told to. Packages in the venv still come first.
+    settings = venv / "pyvenv.cfg"
+    try:
+        text = settings.read_text(encoding="utf-8")
+        opened = re.sub(r"(?m)^include-system-site-packages\s*=.*$", "include-system-site-packages = true", text)
+        if opened != text:
+            settings.write_text(opened, encoding="utf-8")
+            if linux_tray_works():
+                return
+            settings.write_text(text, encoding="utf-8")  # didn't help: leave the venv as it was
+    except OSError:
+        pass
+    say("No tray icon yet: it needs GTK and AppIndicator for Python, from your distribution.")
+    for tool, command in LINUX_TRAY_PACKAGES:
+        if shutil.which(tool):
+            say(f"  {command}")
+            break
+    else:
+        say("  Install PyGObject (python3-gi) and libayatana-appindicator with your package manager.")
+    say("  Then run `python setup.py autostart` again. Until then the agent runs without an icon.")
+
+
+def linux_desktop_session() -> bool:
+    """Whether a unit bound to the graphical session would actually be started:
+    a desktop is running, and it tells systemd so. Plain window managers often
+    don't, and a unit waiting for a session that never comes is no agent at all."""
+    if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
+        return False
+    try:
+        done = subprocess.run(["systemctl", "--user", "is-active", "graphical-session.target"],
+                              capture_output=True, text=True)
+    except OSError:
+        return False
+    return done.stdout.strip() == "active"
+
+
+def systemd_unit(tray: bool) -> str:
+    """The agent's user service. With the tray icon it belongs to the desktop
+    session: started once there is a panel to sit in and a display to draw on,
+    stopped at logout. Without, it starts at login and needs no desktop."""
+    agent, log = AGENT / "agent.py", AGENT / "agent.log"
+    session = "graphical-session.target"
+    after = f"network-online.target {session}" if tray else "network-online.target"
+    part_of = f"PartOf={session}\n" if tray else ""
+    flag = " --tray" if tray else ""
+    # The icon has a Quit, and it should mean it: only a crash brings the agent back.
+    restart = "on-failure" if tray else "always"
+    return f"""[Unit]
+Description=mc-status agent
+After={after}
+Wants=network-online.target
+{part_of}
+[Service]
+WorkingDirectory={AGENT}
+ExecStart={agent_python()} {agent} --config {CONFIG} --log-file {log}{flag}
+Restart={restart}
+RestartSec=10
+
+[Install]
+WantedBy={session if tray else "default.target"}
+"""
 
 
 def agent_python(windowless: bool = False) -> Path:
@@ -261,7 +373,8 @@ def agent_python(windowless: bool = False) -> Path:
 
 def install_autostart() -> None:
     if sys.platform == "win32":
-        run(["powershell", "-ExecutionPolicy", "Bypass", "-File", str(AGENT / "install-windows.ps1")])
+        run(["powershell", "-ExecutionPolicy", "Bypass", "-File", str(AGENT / "install-windows.ps1")]
+            + (["-NoTray"] if NO_TRAY else []))
         return
     agent = AGENT / "agent.py"
     log = AGENT / "agent.log"
@@ -288,29 +401,27 @@ def install_autostart() -> None:
         run(["launchctl", "load", str(plist)])
         say(f"Installed {plist}")
         return
-    unit = Path.home() / ".config/systemd/user/mc-status-agent.service"
-    body = f"""[Unit]
-Description=mc-status agent
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-WorkingDirectory={AGENT}
-ExecStart={agent_python()} {agent} --config {CONFIG} --log-file {log}
-Restart=always
-RestartSec=10
-
-[Install]
-WantedBy=default.target
-"""
+    unit = Path.home() / ".config/systemd/user" / SYSTEMD_UNIT
     if DRY_RUN:
         say(f"  (dry run) would write {unit}")
         return
+    tray = False
+    if not NO_TRAY and linux_tray_works():
+        tray = linux_desktop_session()
+        if not tray:
+            say("No tray icon: this desktop doesn't start systemd's graphical-session.target, which is")
+            say("what would bring the icon up with it. The agent starts at login without one; for the")
+            say(f"icon, start `{agent_python()} {agent} --tray` from your window manager's autostart instead.")
     unit.parent.mkdir(parents=True, exist_ok=True)
-    unit.write_text(body, encoding="utf-8")
+    unit.write_text(systemd_unit(tray), encoding="utf-8")
     run(["systemctl", "--user", "daemon-reload"])
-    run(["systemctl", "--user", "enable", "--now", "mc-status-agent.service"])
-    say(f"Installed {unit}")
+    # reenable, not enable: going between the two targets must take the old link away
+    run(["systemctl", "--user", "reenable", SYSTEMD_UNIT])
+    run(["systemctl", "--user", "restart", SYSTEMD_UNIT])
+    say(f"Installed {unit}" + (", with the tray icon" if tray else ""))
+    if tray and "GNOME" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper():
+        say("GNOME only shows tray icons with the AppIndicator extension (Ubuntu has it built in):")
+        say("  https://extensions.gnome.org/extension/615/appindicator-support/")
 
 
 DEMO_DIR = ROOT / "site" / "demo"
@@ -483,7 +594,6 @@ def publish_demo_assets(remote: str = "origin") -> None:
 
 WINDOWS_TASK = "mc-status agent"
 LAUNCHD_LABEL = "io.github.mc-status.agent"
-SYSTEMD_UNIT = "mc-status-agent.service"
 
 
 def restart_agent() -> None:
@@ -744,7 +854,7 @@ def guided(args) -> None:
 
 
 def main() -> int:
-    global DRY_RUN, ASSUME_YES
+    global DRY_RUN, ASSUME_YES, NO_TRAY
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", nargs="?", default="guided",
                         choices=["guided", "invite", "token", "deploy", "worker-config", "autostart", "restart", "server", "demo-assets"])
@@ -755,8 +865,9 @@ def main() -> int:
     parser.add_argument("--rotate", action="store_true", help="replace the push token and invite key")
     parser.add_argument("--yes", action="store_true", help="accept every default (for scripts)")
     parser.add_argument("--dry-run", action="store_true", help="write local files only; run nothing, contact nothing")
+    parser.add_argument("--no-tray", action="store_true", help="start the agent without its tray icon")
     args = parser.parse_args()
-    DRY_RUN, ASSUME_YES = args.dry_run, args.yes
+    DRY_RUN, ASSUME_YES, NO_TRAY = args.dry_run, args.yes, args.no_tray
 
     api_url = (args.worker_url or os.environ.get("MCS_API_URL") or load_config().get("worker", {}).get("url", "")).rstrip("/")
     if args.command == "guided":
