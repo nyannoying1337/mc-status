@@ -80,9 +80,17 @@ def _data_dirs() -> list[Path]:
     if sys.platform == "win32":
         return [expand("%APPDATA%"), home]
     if sys.platform == "darwin":
-        return [home / "Library" / "Application Support", home / "Documents", home]
-    return [Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share"), home,
-            home / ".var" / "app" / "org.prismlauncher.PrismLauncher" / "data"]
+        support = home / "Library" / "Application Support"
+        dirs = [support, home]
+        # CurseForge keeps its instances in Documents, which macOS guards: looking
+        # in there makes it ask whether Python may, or refuse without asking. Only
+        # worth it for someone who has CurseForge.
+        if (support / "CurseForge").is_dir() or Path("/Applications/CurseForge.app").exists():
+            dirs.append(home / "Documents")
+        return dirs
+    return [Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share"), home, home / "Documents",
+            home / ".var" / "app" / "org.prismlauncher.PrismLauncher" / "data",
+            home / ".var" / "app" / "com.modrinth.ModrinthApp" / "data"]
 
 
 # Launchers other than Mojang's give every instance a game folder of its own,
@@ -94,7 +102,24 @@ INSTANCE_PATTERNS = (
     "com.modrinth.theseus/profiles/*",
     "curseforge/minecraft/Instances/*",
     "gdlauncher_next/instances/*",
+    "gdlauncher_carbon/data/instances/*/instance",
 )
+
+
+def _prism_instance_dirs(base: Path) -> list[Path]:
+    """Prism lets you keep the instances somewhere else; its settings say where."""
+    root = base / "PrismLauncher"
+    try:
+        lines = (root / "prismlauncher.cfg").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    for line in lines:
+        key, _, value = line.partition("=")
+        if key.strip() == "InstanceDir" and value.strip():
+            folder = root / expand(value.strip().strip('"'))  # an absolute path replaces root
+            return sorted(folder.glob("*/minecraft")) + sorted(folder.glob("*/.minecraft"))
+    return []
+
 
 # An instance that wrote its state this recently is still running. The mod
 # rewrites state.json at least every 5 s.
@@ -113,7 +138,36 @@ def candidate_game_dirs(config: dict) -> list[Path]:
                     dirs.extend(sorted(base.glob(pattern)))
                 except OSError:
                     continue
-    return dirs
+            try:
+                dirs.extend(_prism_instance_dirs(base))
+            except OSError:
+                continue
+    return list(dict.fromkeys(dirs))
+
+
+# state.json's (mtime, size) -> when the game wrote it, so a file is only
+# opened again after it changed.
+_played_at_cache: dict[Path, tuple[tuple[float, int], float]] = {}
+
+
+def _played_at(path: Path) -> float:
+    """When the game last wrote this state.json. The file's own time alone says
+    too little: copying an instance or restoring a backup makes an old state look
+    new, so the time the mod wrote inside it counts as well. OSError without one."""
+    stat = path.stat()
+    key = (stat.st_mtime, stat.st_size)
+    cached = _played_at_cache.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+    played_at = stat.st_mtime
+    try:
+        written_at = json.loads(path.read_text(encoding="utf-8")).get("written_at")
+    except (OSError, ValueError, AttributeError):
+        return played_at  # caught mid-swap, or not the mod's: the file's time, and look again next time
+    if isinstance(written_at, (int, float)) and not isinstance(written_at, bool):
+        played_at = min(played_at, written_at / 1000)
+    _played_at_cache[path] = (key, played_at)
+    return played_at
 
 
 def _find_mod_dir(config: dict) -> Path:
@@ -121,7 +175,7 @@ def _find_mod_dir(config: dict) -> Path:
     written = {}
     for folder in candidate_game_dirs(config):
         try:
-            written[folder / "mc-status"] = (folder / "mc-status" / "state.json").stat().st_mtime
+            written[folder / "mc-status"] = _played_at(folder / "mc-status" / "state.json")
         except OSError:
             continue
     newest = max(written, key=written.get) if written else None
