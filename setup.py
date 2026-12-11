@@ -29,6 +29,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 import urllib.error
 import urllib.request
@@ -238,10 +239,28 @@ def worker_secret(name: str, value: str) -> None:
     result = run([*WRANGLER, "secret", "put", name, "-c", generated.name], cwd=WORKER, input_text=value, capture=True)
     if result.returncode == 0:
         return
-    # Some terminals make wrangler treat piped input as "non-interactive" and
-    # ignore the browser login. Then it asks, and you paste from the clipboard.
+    # With its input piped, wrangler counts as non-interactive: it won't open the
+    # browser to log in, and on some terminals it won't read the value either. So
+    # the second go hands the value over in a file only this user can read, and
+    # leaves the terminal to wrangler, which can then ask you to log in.
+    say("wrangler didn't take it that way (not logged in to Cloudflare yet, most likely); trying again.")
+    say("If a browser opens, log in to Cloudflare there.")
+    handle, temp = tempfile.mkstemp(prefix="mc-status-secret-", suffix=".json")  # created 0600
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
+            json.dump({name: value}, file)
+        if run([*WRANGLER, "secret", "bulk", temp, "-c", generated.name], cwd=WORKER).returncode == 0:
+            return
+    finally:
+        Path(temp).unlink(missing_ok=True)
+    # Last resort: wrangler asks, and you paste from the clipboard.
     if not copy_to_clipboard(value):
-        raise SystemExit(f"wrangler couldn't read {name} from stdin and there's no clipboard tool to fall back on")
+        said = ((result.stderr or "") + (result.stdout or "")).strip()
+        if said:
+            say("\nWhat wrangler said the first time:")
+            say(said[-1500:])
+        raise SystemExit(f"Couldn't store {name}. Running `npx wrangler@4 login` in {WORKER} and then this "
+                         "command again usually does it.")
     say(f"\n{name} is on your clipboard. When wrangler asks for the secret value: paste (Ctrl+V / Cmd+V), then Enter.")
     try:
         if run([*WRANGLER, "secret", "put", name, "-c", generated.name], cwd=WORKER).returncode:
@@ -796,7 +815,6 @@ def install_mod_jar(jar: Path, name: str, folders: list[Path]) -> None:
 def download_mod(slug: str) -> None:
     """The newest mc-status jar from this repo's GitHub Releases, into every
     instance that should have it."""
-    import tempfile
     with urllib.request.urlopen(f"https://api.github.com/repos/{slug}/releases/latest", timeout=20) as response:
         release = json.load(response)
     jars = [asset for asset in release.get("assets", []) if asset["name"].endswith(".jar")]

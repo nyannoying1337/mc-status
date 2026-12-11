@@ -122,4 +122,40 @@ shutil.which = real_which
 done = subprocess.run([sys.executable, str(HERE.parent / "setup.py"), "invite", "--site-url", "https://example.org"],
                       capture_output=True, text=True, env={"PATH": "/nonexistent", "HOME": str(tmp)})
 assert done.returncode == 1 and "Traceback" not in done.stderr and "Node.js" in done.stdout, done.stdout + done.stderr
+
+# ---- storing a Worker secret when wrangler won't read it from a pipe
+calls, seen = [], {}
+def fake_run(outcomes):
+    def run(command, *, cwd=None, input_text=None, capture=False):
+        calls.append(command[3:5])
+        if command[3:5] == ["secret", "bulk"]:
+            seen["file"] = Path(command[5])
+            seen["content"] = json.loads(seen["file"].read_text())
+            seen["mode"] = seen["file"].stat().st_mode & 0o777
+        return subprocess.CompletedProcess(command, outcomes.pop(0), "", "not logged in")
+    return run
+setup.write_worker_config = lambda url: Path("wrangler.generated.toml")
+
+setup.run = fake_run([0])
+setup.worker_secret("VIEW_KEY", "s3cret")
+assert calls == [["secret", "put"]]                                 # the pipe worked: nothing else is tried
+
+calls.clear()
+setup.run = fake_run([1, 0])
+setup.worker_secret("VIEW_KEY", "s3cret")
+assert calls == [["secret", "put"], ["secret", "bulk"]]
+assert seen["content"] == {"VIEW_KEY": "s3cret"} and not seen["file"].exists(), "the file is gone afterwards"
+assert sys.platform == "win32" or seen["mode"] == 0o600
+
+calls.clear()
+said.clear()
+setup.run = fake_run([1, 1])
+setup.copy_to_clipboard = lambda text: False
+try:
+    setup.worker_secret("VIEW_KEY", "s3cret")
+    raise AssertionError("should have given up")
+except SystemExit as err:
+    assert "wrangler@4 login" in str(err) and "s3cret" not in str(err)
+assert not seen["file"].exists() and any("not logged in" in line for line in said)
+assert not any("s3cret" in line for line in said), "the secret is never printed"
 print("ALL SETUP MOD TESTS PASSED")
