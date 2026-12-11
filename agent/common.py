@@ -78,7 +78,7 @@ def _data_dirs() -> list[Path]:
     """Where launchers keep their data on this platform."""
     home = Path.home()
     if sys.platform == "win32":
-        return [expand("%APPDATA%"), home]
+        return [expand("%APPDATA%"), expand("%LOCALAPPDATA%"), home]
     if sys.platform == "darwin":
         support = home / "Library" / "Application Support"
         dirs = [support, home]
@@ -103,6 +103,7 @@ INSTANCE_PATTERNS = (
     "curseforge/minecraft/Instances/*",
     "gdlauncher_next/instances/*",
     "gdlauncher_carbon/data/instances/*/instance",
+    ".ftba/instances/*",
 )
 
 

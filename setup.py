@@ -8,6 +8,7 @@
     python setup.py worker-config   write worker/wrangler.generated.toml (used by CI)
     python setup.py autostart       start the agent when you log in
     python setup.py restart         restart the agent after pulling changes
+    python setup.py mod             put the newest mod jar into your instances, or update it there
     python setup.py demo-assets     fill site/demo/ from your frame archive, for ?demo
     python setup.py server          optional server tool: keys, and the server mod's config file
 
@@ -28,6 +29,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 import urllib.error
 import urllib.request
@@ -77,13 +79,43 @@ def confirm(question: str, default: bool = True) -> bool:
     return default if not answer else answer.startswith("y")
 
 
+class MissingProgram(FileNotFoundError):
+    """A program setup needs isn't installed. Said in a sentence rather than a traceback."""
+
+
+# Where the programs setup starts come from, for the ones a fresh machine lacks.
+NODE_PACKAGES = (
+    ("apt", "sudo apt install nodejs npm"),
+    ("dnf", "sudo dnf install nodejs npm"),
+    ("pacman", "sudo pacman -S nodejs npm"),
+    ("zypper", "sudo zypper install nodejs npm"),
+    ("brew", "brew install node"),
+    ("winget", "winget install OpenJS.NodeJS.LTS"),
+)
+
+
+def missing_program_help(name: str) -> list[str]:
+    if name in ("npx", "npm", "node"):
+        lines = [f"`{name}` isn't installed. It comes with Node.js (20 or newer), which the Cloudflare",
+                 "tool wrangler runs on: setup uses it to deploy the Worker and to store its secrets."]
+        for tool, command in NODE_PACKAGES:
+            if shutil.which(tool):
+                lines.append(f"  {command}")
+                break
+        else:
+            lines.append("  https://nodejs.org/en/download")
+        lines.append("Install it, open a new terminal, and run the same command again: setup is safe to run twice.")
+        return lines
+    return [f"`{name}` isn't installed or isn't on PATH. Install it and run the same command again."]
+
+
 def run(command: list[str], *, cwd: Path | None = None, input_text: str | None = None, capture: bool = False):
     if DRY_RUN:
         say(f"  (dry run) would run: {' '.join(command)}")
         return subprocess.CompletedProcess(command, 0, "", "")
     executable = shutil.which(command[0])
     if not executable:
-        raise FileNotFoundError(command[0])
+        raise MissingProgram(command[0])
     # wrangler prints UTF-8 (emoji, box drawing); the console's code page can't decode that
     return subprocess.run([executable, *command[1:]], cwd=cwd, input=input_text, text=True,
                           encoding="utf-8", errors="replace", capture_output=capture)
@@ -207,10 +239,28 @@ def worker_secret(name: str, value: str) -> None:
     result = run([*WRANGLER, "secret", "put", name, "-c", generated.name], cwd=WORKER, input_text=value, capture=True)
     if result.returncode == 0:
         return
-    # Some terminals make wrangler treat piped input as "non-interactive" and
-    # ignore the browser login. Then it asks, and you paste from the clipboard.
+    # With its input piped, wrangler counts as non-interactive: it won't open the
+    # browser to log in, and on some terminals it won't read the value either. So
+    # the second go hands the value over in a file only this user can read, and
+    # leaves the terminal to wrangler, which can then ask you to log in.
+    say("wrangler didn't take it that way (not logged in to Cloudflare yet, most likely); trying again.")
+    say("If a browser opens, log in to Cloudflare there.")
+    handle, temp = tempfile.mkstemp(prefix="mc-status-secret-", suffix=".json")  # created 0600
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
+            json.dump({name: value}, file)
+        if run([*WRANGLER, "secret", "bulk", temp, "-c", generated.name], cwd=WORKER).returncode == 0:
+            return
+    finally:
+        Path(temp).unlink(missing_ok=True)
+    # Last resort: wrangler asks, and you paste from the clipboard.
     if not copy_to_clipboard(value):
-        raise SystemExit(f"wrangler couldn't read {name} from stdin and there's no clipboard tool to fall back on")
+        said = ((result.stderr or "") + (result.stdout or "")).strip()
+        if said:
+            say("\nWhat wrangler said the first time:")
+            say(said[-1500:])
+        raise SystemExit(f"Couldn't store {name}. Running `npx wrangler@4 login` in {WORKER} and then this "
+                         "command again usually does it.")
     say(f"\n{name} is on your clipboard. When wrangler asks for the secret value: paste (Ctrl+V / Cmd+V), then Enter.")
     try:
         if run([*WRANGLER, "secret", "put", name, "-c", generated.name], cwd=WORKER).returncode:
@@ -626,35 +676,145 @@ def restart_agent() -> None:
             say((done.stderr or done.stdout).strip().splitlines()[0])
 
 
-def default_mods_dir() -> Path:
-    """Where the mod jar goes. The agent also reads from other launchers'
-    instances, and a jar in the first configured folder is no use to someone who
-    only plays through one of those, so every folder that could run it is offered."""
+def game_folders() -> list[Path]:
+    """Every game folder the agent would read from: the configured ones, and the
+    instances of other launchers that exist on this machine."""
     sys.path.insert(0, str(AGENT))
     from common import candidate_game_dirs, game_dir  # the agent's own idea of where the game is
     config = load_config()
-    first = game_dir(config)
-    folders = [first]
+    folders = [game_dir(config)]
     for folder in candidate_game_dirs(config):
         if folder.is_dir() and folder not in folders:
             folders.append(folder)
-    if len(folders) == 1:
-        return first / "mods"
-    # Nothing in the launcher's own folder: it most likely isn't the one in use.
-    default = 1 if first.is_dir() else 2
-    say("The mod goes into the game folder you play from. Found:")
-    for number, folder in enumerate(folders, 1):
-        say(f"  {number}. {folder}" + ("" if folder.is_dir() else "  (doesn't exist yet)"))
-    answer = ask("Which one? The mod can be copied into the others' mods folders later", str(default))
+    return folders
+
+
+def _read_json(path: Path):
     try:
-        chosen = folders[int(answer) - 1] if int(answer) >= 1 else folders[default - 1]
-    except (ValueError, IndexError):
-        chosen = folders[default - 1]
-    return chosen / "mods"
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def instance_info(folder: Path) -> tuple[str | None, str | None]:
+    """An instance's Minecraft version and mod loader, as far as its launcher
+    wrote them down where they can be read. (None, None) when it didn't."""
+    # Prism (and MultiMC): mmc-pack.json beside the game folder
+    pack = _read_json(folder.parent / "mmc-pack.json")
+    if isinstance(pack, dict):
+        version = loader = None
+        for part in pack.get("components") or []:
+            uid = str(part.get("uid", "")) if isinstance(part, dict) else ""
+            if uid == "net.minecraft":
+                version = part.get("version")
+            elif uid in PRISM_LOADERS:
+                loader = PRISM_LOADERS[uid]
+        return version, loader or "no mod loader"
+    # CurseForge
+    curse = _read_json(folder / "minecraftinstance.json")
+    if isinstance(curse, dict):
+        loader = (curse.get("baseModLoader") or {}).get("name") if isinstance(curse.get("baseModLoader"), dict) else None
+        return curse.get("gameVersion"), _loader_name(loader)
+    # the FTB App
+    ftb = _read_json(folder / "instance.json")
+    if isinstance(ftb, dict) and ("mcVersion" in ftb or "modLoader" in ftb):
+        return ftb.get("mcVersion"), _loader_name(ftb.get("modLoader"))
+    # the Modrinth App, while it kept a file per profile
+    modrinth = _read_json(folder / "profile.json")
+    if isinstance(modrinth, dict) and isinstance(modrinth.get("metadata"), dict):
+        return modrinth["metadata"].get("game_version"), _loader_name(modrinth["metadata"].get("loader"))
+    return None, None
+
+
+PRISM_LOADERS = {
+    "net.fabricmc.fabric-loader": "Fabric", "net.minecraftforge": "Forge",
+    "net.neoforged": "NeoForge", "org.quiltmc.quilt-loader": "Quilt",
+}
+
+
+def _loader_name(raw) -> str | None:
+    """"forge-47.2.0", "1.20.1-neoforge-…", "fabric": the loader in there."""
+    text = str(raw or "").lower()
+    for key, name in (("neoforge", "NeoForge"), ("forge", "Forge"), ("fabric", "Fabric"), ("quilt", "Quilt")):
+        if key in text:
+            return name
+    return None
+
+
+def mod_game_version(jar: Path) -> str | None:
+    """The Minecraft version a mod jar asks for, "26.4" out of "~26.4"."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(jar) as archive:
+            wanted = json.loads(archive.read("fabric.mod.json")).get("depends", {}).get("minecraft")
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        return None
+    match = re.search(r"\d+(?:\.\d+)*", wanted) if isinstance(wanted, str) else None
+    return match.group(0) if match else None
+
+
+def mod_fits(folder: Path, wanted: str | None) -> bool | None:
+    """Whether the mod can load in this instance: Fabric, on the Minecraft version
+    the jar was built for. None when the launcher left nothing to tell by."""
+    version, loader = instance_info(folder)
+    if loader is not None and loader != "Fabric":
+        return False
+    if version and wanted:
+        return version == wanted or str(version).startswith(wanted + ".")
+    return None
+
+
+def choose_mod_folders(folders: list[Path], wanted: str | None) -> list[Path]:
+    """Which game folders get the jar. Every instance has a mods folder of its
+    own, so the jar is copied into each one it should load in. Asked again on an
+    update, the ones that already have it are the default."""
+    if len(folders) == 1:
+        return folders
+    fits = {folder: mod_fits(folder, wanted) for folder in folders}
+    installed = {folder: sorted(path.name for path in (folder / "mods").glob("mc-status-*.jar")) for folder in folders}
+    default = [folder for folder in folders if installed[folder] and fits[folder] is not False]
+    if not default:
+        usable = [folder for folder in folders if folder.is_dir() and fits[folder] is not False]
+        default = usable[:1] or folders[:1]
+
+    say("The mod goes into the mods folder of every instance you want on the page. Found:")
+    for number, folder in enumerate(folders, 1):
+        version, loader = instance_info(folder)
+        notes = [" ".join(filter(None, ("Minecraft " + str(version) if version else None, loader)))]
+        if not folder.is_dir():
+            notes.append("doesn't exist yet")
+        if installed[folder]:
+            notes.append("has " + ", ".join(installed[folder]))
+        if fits[folder] is False:
+            notes.append(f"the mod won't load here: it needs Fabric on Minecraft {wanted or 'its own version'}")
+        notes = [note for note in notes if note]
+        say(f"  {number}. {folder}" + (f"  ({'; '.join(notes)})" if notes else ""))
+    numbers = ",".join(str(folders.index(folder) + 1) for folder in default)
+    answer = ask("Which ones? Numbers separated by commas, or `all`", numbers).strip().lower()
+    if answer == "all":
+        return [folder for folder in folders if fits[folder] is not False]
+    chosen = []
+    for part in re.split(r"[,\s]+", answer):
+        if part.isdigit() and 1 <= int(part) <= len(folders) and folders[int(part) - 1] not in chosen:
+            chosen.append(folders[int(part) - 1])
+    return chosen or default
+
+
+def install_mod_jar(jar: Path, name: str, folders: list[Path]) -> None:
+    for folder in folders:
+        mods = folder / "mods"
+        mods.mkdir(parents=True, exist_ok=True)
+        for old in mods.glob("mc-status-*.jar"):
+            if old.name != name:
+                say(f"Replacing {old.name} in {mods} (close Minecraft first if it's running)")
+            old.unlink()
+        shutil.copyfile(jar, mods / name)
+        say(f"Saved {mods / name}")
 
 
 def download_mod(slug: str) -> None:
-    """The newest mc-status jar from this repo's GitHub Releases."""
+    """The newest mc-status jar from this repo's GitHub Releases, into every
+    instance that should have it."""
     with urllib.request.urlopen(f"https://api.github.com/repos/{slug}/releases/latest", timeout=20) as response:
         release = json.load(response)
     jars = [asset for asset in release.get("assets", []) if asset["name"].endswith(".jar")]
@@ -662,18 +822,18 @@ def download_mod(slug: str) -> None:
         say(f"The latest release ({release.get('tag_name')}) has no jar attached yet.")
         return
     jar = jars[0]
-    mods = default_mods_dir()
-    if not confirm(f"Download {jar['name']} ({jar['size'] // 1024} kB) from github.com/{slug} into {mods}?"):
+    if not confirm(f"Download {jar['name']} ({jar['size'] // 1024} kB) from github.com/{slug}?"):
         return
     if DRY_RUN:
         say("  (dry run) skipped the download")
         return
-    mods.mkdir(parents=True, exist_ok=True)
-    for old in mods.glob("mc-status-*.jar"):
-        say(f"Replacing {old.name} (close Minecraft first if it's running)")
-        old.unlink()
-    urllib.request.urlretrieve(jar["browser_download_url"], mods / jar["name"])
-    say(f"Saved {mods / jar['name']}. Fabric Loader and Fabric API need to be installed too.")
+    with tempfile.TemporaryDirectory() as work:
+        fetched = Path(work) / jar["name"]
+        urllib.request.urlretrieve(jar["browser_download_url"], fetched)
+        wanted = mod_game_version(fetched)
+        install_mod_jar(fetched, jar["name"], choose_mod_folders(game_folders(), wanted))
+    say(f"Needs Minecraft {wanted or 'of the matching version'} with Fabric Loader and Fabric API in each of them.")
+    say("After a new release, `python setup.py mod` brings every instance that has the jar up to date.")
 
 
 # ---------------------------------------------------------------- commands
@@ -857,7 +1017,7 @@ def main() -> int:
     global DRY_RUN, ASSUME_YES, NO_TRAY
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", nargs="?", default="guided",
-                        choices=["guided", "invite", "token", "deploy", "worker-config", "autostart", "restart", "server", "demo-assets"])
+                        choices=["guided", "invite", "token", "deploy", "worker-config", "autostart", "restart", "mod", "server", "demo-assets"])
     parser.add_argument("--site-url")
     parser.add_argument("--site-name")
     parser.add_argument("--server-name", help="for `server`: the name shown on the admin page")
@@ -885,6 +1045,16 @@ def main() -> int:
         install_autostart()
     elif args.command == "restart":
         restart_agent()
+    elif args.command == "mod":
+        slug = repo_slug()
+        if not slug:
+            say("Couldn't tell which GitHub repository this is (no `origin` remote on github.com).")
+            return 1
+        try:
+            download_mod(slug)
+        except OSError as err:
+            say(f"Couldn't fetch the release: {err}")
+            return 1
     elif args.command == "demo-assets":
         build_demo_assets()
     elif args.command == "server":
@@ -893,4 +1063,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except MissingProgram as err:
+        for line in missing_program_help(str(err)):
+            say(line)
+        sys.exit(1)

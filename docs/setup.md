@@ -8,6 +8,7 @@ About 15 minutes, all on free plans.
 - [Start your own and deploy](#start-your-own-and-deploy)
 - [Your own domain](#your-own-domain)
 - [Commands for later](#commands-for-later)
+- [More than one instance](#more-than-one-instance)
 - [The tray icon](#the-tray-icon)
 - [Deploying the Worker from GitHub](#deploying-the-worker-from-github)
 - [Installing without the wizard](#installing-without-the-wizard)
@@ -72,7 +73,7 @@ It asks before each step, and it's safe to run again:
 3. **Secrets:** generates the push token and stores it as a Worker secret and in `agent/config.toml` (gitignored).
 4. **GitHub:** sets the repository variables if `gh` is installed, otherwise prints them.
 5. **The agent:** installs its Python packages into `agent/.venv` and starts it at login (a scheduled task on Windows, launchd on macOS, a systemd user service on Linux). On Windows and Linux it also gets a tray icon, next to the clock — see [the tray icon](#the-tray-icon).
-6. **The mod:** downloads the jar from your latest release into your `mods` folder.
+6. **The mod:** downloads the jar from your latest release into the `mods` folder of each instance you pick — see [more than one instance](#more-than-one-instance).
 7. **Invite:** creates the invite key and prints your invite link.
 
 Secrets are handed straight to wrangler and never printed. `python setup.py --dry-run` shows everything it would do without changing anything.
@@ -116,6 +117,7 @@ Push to `main`, or re-run **Actions → Deploy site**. Then open the invite link
 | `python setup.py server` | Keys and config file for the [server tool](server-tool.md) |
 | `python setup.py autostart` | Reinstall the agent's autostart |
 | `python setup.py restart` | Restart the agent so it picks up pulled changes |
+| `python setup.py mod` | Put the newest mod jar into your instances, or update it where it already is |
 | `python setup.py demo-assets` | Fill `?demo` from your frame archive; force-pushes the `demo` branch, nothing to commit |
 | `python setup.py worker-config` | Only write `worker/wrangler.generated.toml` |
 | `python agent/agent.py --dry-run` | Print exactly what would be published, and which curses would fire |
@@ -123,6 +125,23 @@ Push to `main`, or re-run **Actions → Deploy site**. Then open the invite link
 | `python agent/agent.py --tray` | Run it with the tray icon |
 
 Useful flags: `--rotate` (replace the push token and invite key during guided setup), `--yes` (accept every default), `--dry-run` (change nothing), `--no-tray` (start the agent without its tray icon).
+
+## More than one instance
+
+Launchers other than Mojang's keep every instance in a folder of its own, with its own `mods`. Two things follow.
+
+**The agent follows you.** It reads from whichever instance you played last, and finds the instances of Prism,
+the Modrinth App, CurseForge, GDLauncher and the FTB App by itself. For any other launcher, list the folders
+under `game_dir` in [`agent/config.toml`](configuration.md#source).
+
+**The mod has to be in each one**, and a jar doesn't update itself. `python setup.py mod` downloads the newest
+release, lists the instances it found and copies the jar into the ones you choose, replacing an older
+`mc-status-*.jar`. Run it again after a release: the instances that already have the jar are the default answer.
+
+The jar only loads on **Fabric**, on the Minecraft version it was built for. A Forge or NeoForge pack, or a
+Fabric instance on another Minecraft version, can't run it, and setup says so beside each instance where the
+launcher recorded what it is (Prism, CurseForge, the FTB App). Playing such an instance simply shows you as
+away on the page.
 
 ## The tray icon
 
