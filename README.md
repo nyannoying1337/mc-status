@@ -10,7 +10,7 @@
      yours: swap both nyannoying1337/mc-status for your own owner/repo so it shows your runs. -->
 <p align="center">
   <a href="https://github.com/nyannoying1337/mc-status/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/nyannoying1337/mc-status/actions/workflows/tests.yml/badge.svg"></a>
-  <img alt="Minecraft 26.2" src="https://img.shields.io/badge/Minecraft-26.2-62B47A">
+  <img alt="Minecraft 26.4" src="https://img.shields.io/badge/Minecraft-26.4-62B47A">
   <img alt="Fabric" src="https://img.shields.io/badge/mod-Fabric-DBD0B4">
   <img alt="Runs on free tiers" src="https://img.shields.io/badge/hosting-%240%20free%20tiers-F38020">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>

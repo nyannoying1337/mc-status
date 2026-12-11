@@ -16,6 +16,7 @@ import com.google.gson.JsonParser;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.ChatFormatting;
+import net.minecraft.commands.CommandPermissionLevels;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.GameProfileArgument;
@@ -53,13 +54,13 @@ final class LinkCommands {
 			.then(Commands.literal("link")
 				.executes(this::ownLink)
 				.then(Commands.argument("players", GameProfileArgument.gameProfile())
-					.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+					.requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
 					.executes(this::playerLinks)))
 			.then(Commands.literal("admin")
-				.requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
+				.requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_ADMINS))
 				.executes(this::adminLink))
 			.then(Commands.literal("control")
-				.requires(Commands.hasPermission(Commands.LEVEL_OWNERS))
+				.requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_OWNERS))
 				.executes(this::controlLink)));
 	}
 

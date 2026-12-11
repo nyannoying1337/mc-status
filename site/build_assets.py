@@ -28,7 +28,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-MC_VERSION = "26.2"
+MC_VERSION = "26.4"
 ICON = 48  # output size; the GUI draws items in a 16px box, so this is 3×
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "assets" / "mc"

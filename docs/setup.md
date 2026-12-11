@@ -20,7 +20,7 @@ About 15 minutes, all on free plans.
 | --- | --- |
 | **Accounts** | GitHub and Cloudflare, both free |
 | **On the PC you play on** | Python 3.11+ and Node.js 20+ (for `npx wrangler`) |
-| **Minecraft** | Java Edition 26.2 with [Fabric Loader](https://fabricmc.net/use/installer/) and [Fabric API](https://modrinth.com/mod/fabric-api) |
+| **Minecraft** | Java Edition 26.4 with [Fabric Loader](https://fabricmc.net/use/installer/) and [Fabric API](https://modrinth.com/mod/fabric-api) |
 | **Optional** | the [gh CLI](https://cli.github.com/), so the wizard can set repository variables and secrets itself; Java 25+ for the logout map (the Minecraft launcher's own Java is found automatically) |
 
 ## Start your own and deploy

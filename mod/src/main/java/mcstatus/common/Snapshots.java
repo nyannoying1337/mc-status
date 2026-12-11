@@ -282,14 +282,14 @@ public final class Snapshots {
 			int[] tab = tabs.computeIfAbsent(tabOf(holder.id()), key -> new int[2]);
 			tab[1]++;
 			// hidden ones only once started: their names would be spoilers
-			if (isChecklist(holder) && (!display.isHidden() || progress.started())) {
+			if (isChecklist(holder) && (!display.hidden() || progress.started())) {
 				checklists.add(new Row(holder, display, progress, null));
 			}
 			if (progress.done()) {
 				done++;
 				tab[0]++;
 				finished.add(new Row(holder, display, progress, progress.lastObtained()));
-			} else if (progress.started() && !display.isHidden()) {
+			} else if (progress.started() && !display.hidden()) {
 				partial.add(new Row(holder, display, progress, null));
 			}
 		}
@@ -362,10 +362,10 @@ public final class Snapshots {
 	private static JsonObject describe(AdvancementHolder holder, DisplayInfo display) {
 		JsonObject json = new JsonObject();
 		json.addProperty("id", holder.id().toString());
-		json.addProperty("title", display.getTitle().getString());
-		json.addProperty("description", display.getDescription().getString());
-		json.addProperty("type", display.getType().getSerializedName());
-		ItemStack icon = display.getIcon().create();
+		json.addProperty("title", display.title().getString());
+		json.addProperty("description", display.description().getString());
+		json.addProperty("type", display.type().getSerializedName());
+		ItemStack icon = display.icon().create();
 		json.addProperty("icon", itemId(icon.isEmpty() ? Items.BARRIER : icon.getItem()));
 		if (icon.hasFoil()) json.addProperty("glint", true);
 		return json;

@@ -8,7 +8,7 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTexture;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.system.MemoryUtil;
 
@@ -131,7 +131,7 @@ final class FrameCapture {
 		try {
 			if (target == null || target.width != sourceWidth || target.height != sourceHeight) {
 				if (target != null) target.destroyBuffers();
-				target = new TextureTarget("mc-status capture", sourceWidth, sourceHeight, false, source.getFormat());
+				target = new TextureTarget("mc-status capture", sourceWidth, sourceHeight, source.getFormat(), null);
 			}
 			RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(
 				source, target.getColorTexture(), 0, 0, 0, 0, 0, sourceWidth, sourceHeight);
