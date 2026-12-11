@@ -23,8 +23,20 @@ jobs:
         with:
           java-version: '25'
           distribution: 'microsoft'
-      - run: chmod +x ./gradlew
-      - run: ./gradlew build
+      # Maven Central answers 429 to GitHub's runners in bursts, and one refused
+      # POM fails the whole build. What was fetched stays cached, so going again
+      # after a pause gets further each time. Anything else fails at once.
+      - name: Build
+        run: |
+          set -o pipefail
+          chmod +x ./gradlew
+          for attempt in 1 2 3 4 5 6; do
+            ./gradlew build 2>&1 | tee build.log && exit 0
+            grep -q "status code 429" build.log || exit 1
+            echo "::warning::Maven Central rate limit, attempt $attempt; waiting"
+            sleep $((attempt * 30))
+          done
+          exit 1
       - uses: actions/upload-artifact@v7
         with:
           name: mc-status-mod
