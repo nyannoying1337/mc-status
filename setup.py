@@ -517,9 +517,30 @@ def restart_agent() -> None:
 
 
 def default_mods_dir() -> Path:
+    """Where the mod jar goes. The agent also reads from other launchers'
+    instances, and a jar in the first configured folder is no use to someone who
+    only plays through one of those, so every folder that could run it is offered."""
     sys.path.insert(0, str(AGENT))
-    from common import game_dir  # the agent's own idea of where the game is
-    return game_dir(load_config()) / "mods"
+    from common import candidate_game_dirs, game_dir  # the agent's own idea of where the game is
+    config = load_config()
+    first = game_dir(config)
+    folders = [first]
+    for folder in candidate_game_dirs(config):
+        if folder.is_dir() and folder not in folders:
+            folders.append(folder)
+    if len(folders) == 1:
+        return first / "mods"
+    # Nothing in the launcher's own folder: it most likely isn't the one in use.
+    default = 1 if first.is_dir() else 2
+    say("The mod goes into the game folder you play from. Found:")
+    for number, folder in enumerate(folders, 1):
+        say(f"  {number}. {folder}" + ("" if folder.is_dir() else "  (doesn't exist yet)"))
+    answer = ask("Which one? The mod can be copied into the others' mods folders later", str(default))
+    try:
+        chosen = folders[int(answer) - 1] if int(answer) >= 1 else folders[default - 1]
+    except (ValueError, IndexError):
+        chosen = folders[default - 1]
+    return chosen / "mods"
 
 
 def download_mod(slug: str) -> None:

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import re
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 
@@ -60,9 +62,11 @@ def default_game_dir() -> str:
 
 
 def configured_game_dirs(config: dict) -> list[Path]:
-    """source.game_dir: one folder, or a list of them."""
-    raw = config.get("source", {}).get("game_dir", default_game_dir())
-    return [expand(entry) for entry in (raw if isinstance(raw, list) else [raw])]
+    """source.game_dir: one folder, or a list of them. Never empty: an empty
+    list or string means the launcher's own folder, like leaving it out."""
+    raw = config.get("source", {}).get("game_dir")
+    entries = [entry for entry in (raw if isinstance(raw, list) else [raw]) if entry]
+    return [expand(str(entry)) for entry in entries or [default_game_dir()]]
 
 
 def game_dir(config: dict) -> Path:
@@ -92,7 +96,12 @@ INSTANCE_PATTERNS = (
     "gdlauncher_next/instances/*",
 )
 
+# An instance that wrote its state this recently is still running. The mod
+# rewrites state.json at least every 5 s.
+INSTANCE_LIVE_SECONDS = 30
+
 _active_mod_dir: Path | None = None
+_pinned_mod_dir: Path | None = None
 
 
 def candidate_game_dirs(config: dict) -> list[Path]:
@@ -107,24 +116,46 @@ def candidate_game_dirs(config: dict) -> list[Path]:
     return dirs
 
 
-def mod_dir(config: dict) -> Path:
-    """The mc-status folder of the instance played most recently: the one whose
-    state.json was written last. The first configured game folder if none has one."""
+def _find_mod_dir(config: dict) -> Path:
     global _active_mod_dir
-    newest, newest_at = None, None
+    written = {}
     for folder in candidate_game_dirs(config):
         try:
-            written_at = (folder / "mc-status" / "state.json").stat().st_mtime
+            written[folder / "mc-status"] = (folder / "mc-status" / "state.json").stat().st_mtime
         except OSError:
             continue
-        if newest_at is None or written_at > newest_at:
-            newest, newest_at = folder / "mc-status", written_at
+    newest = max(written, key=written.get) if written else None
+    # Two instances open at once both keep writing. Stay with the one already
+    # being read while it is alive, instead of swapping on every write.
+    if _active_mod_dir in written and time.time() - written[_active_mod_dir] < INSTANCE_LIVE_SECONDS:
+        newest = _active_mod_dir
     chosen = newest or game_dir(config) / "mc-status"
     if chosen != _active_mod_dir:
         if _active_mod_dir is not None or newest is not None:
             log.info("reading the mod's files from %s", chosen)
         _active_mod_dir = chosen
     return chosen
+
+
+def mod_dir(config: dict) -> Path:
+    """The mc-status folder of the instance played most recently: the one whose
+    state.json was written last. The first configured game folder if none has one."""
+    return _pinned_mod_dir or _find_mod_dir(config)
+
+
+@contextlib.contextmanager
+def one_instance(config: dict):
+    """Choose the instance once for everything inside: a pass that reads the state,
+    the frame and the panorama must take all of them from the same game."""
+    global _pinned_mod_dir
+    if _pinned_mod_dir is not None:
+        yield
+        return
+    _pinned_mod_dir = _find_mod_dir(config)
+    try:
+        yield
+    finally:
+        _pinned_mod_dir = None
 
 
 def hide_coordinates(config: dict) -> bool:
