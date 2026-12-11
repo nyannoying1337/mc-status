@@ -18,7 +18,7 @@ game = tmp / ".minecraft"
 store = tmp / "shots"
 
 config = {
-    "source": {"type": "mod", "game_dir": str(game)},
+    "source": {"type": "mod", "game_dir": str(game), "find_instances": False},
     "shots": {"keep": True, "every_seconds": 300, "directory": str(store)},
 }
 

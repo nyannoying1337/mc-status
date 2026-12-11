@@ -34,11 +34,16 @@ import presence
 import sysinfo
 import tray
 import upload
-from common import load_config, log, mod_dir, source_type
+from common import load_config, log, mod_dir, one_instance, source_type
 
 
 def run_once(config: dict, state: dict) -> bool:
     """Collect and push once. Returns whether the player is in game."""
+    with one_instance(config):
+        return _run_once(config, state)
+
+
+def _run_once(config: dict, state: dict) -> bool:
     raw = collect.read_mod_state(config) if source_type(config) == "mod" else None
     mode = collect.session_mode(raw)
     now = time.time()
@@ -87,6 +92,11 @@ def run_once(config: dict, state: dict) -> bool:
 
 
 def dry_run(config: dict) -> None:
+    with one_instance(config):
+        _dry_run(config)
+
+
+def _dry_run(config: dict) -> None:
     raw = collect.read_mod_state(config) if source_type(config) == "mod" else None
     system, player = sysinfo.collect_safely(), collect.collect_player(config, raw)
     metrics = cursed.metrics(system, player)

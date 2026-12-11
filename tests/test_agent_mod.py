@@ -14,7 +14,9 @@ world.mkdir()
 
 config = {
     "worker": {"url": "http://127.0.0.1:8787", "token": "t"},
-    "source": {"type": "mod", "game_dir": str(game)},
+    # find_instances off: the tests must never read, or queue commands into, a real
+    # instance on the machine they run on
+    "source": {"type": "mod", "game_dir": str(game), "find_instances": False},
     "map": {"render_on_logout": True, "radius_chunks": 8, "accept_mojang_eula": True, "publish": True},
     "cursed": {"enabled": True, "rules": [
         {"name": "xp fire", "when": "xplevel >= 5", "cooldown_seconds": 30,
@@ -371,24 +373,56 @@ def touch_state(folder: Path, age: float):
     path.write_text((game / "mc-status" / "state.json").read_text())
     os.utime(path, (time.time() - age, time.time() - age))
 
+found = dict(config, source=dict(config["source"], find_instances=True))
 write_state()
 os.utime(game / "mc-status" / "state.json", (time.time() - 600, time.time() - 600))
 touch_state(prism, 1)
 touch_state(modrinth, 300)
-assert common.mod_dir(config) == prism / "mc-status"                  # the instance played last wins
-assert collect.read_mod_state(config)["name"] == "nyannoying"
-assert cursed.queue_mod_commands(config, ["say hi"]).parent == prism / "mc-status" / "commands"
+assert common.mod_dir(found) == prism / "mc-status"                   # the instance played last wins
+assert collect.read_mod_state(found)["name"] == "nyannoying"
+assert cursed.queue_mod_commands(found, ["say hi"]).parent == prism / "mc-status" / "commands"
 
 touch_state(modrinth, 0)
+assert common.mod_dir(found) == prism / "mc-status"                   # both running: stay with the one being read
 os.utime(prism / "mc-status" / "state.json", (time.time() - 60, time.time() - 60))
-assert common.mod_dir(config) == modrinth / "mc-status"               # switching instances follows along
+assert common.mod_dir(found) == modrinth / "mc-status"                # switching instances follows along
 
-assert common.mod_dir(dict(config, source=dict(config["source"], find_instances=False))) == game / "mc-status"
-listed = dict(config, source={"type": "mod", "game_dir": [str(game), str(tmp / "elsewhere")]})
+# one pass reads everything from one instance, even if another one starts writing meanwhile
+os.utime(modrinth / "mc-status" / "state.json", (time.time() - 60, time.time() - 60))
+with common.one_instance(found):
+    touch_state(prism, 0)
+    assert common.mod_dir(found) == modrinth / "mc-status"
+    assert cursed.queue_mod_commands(found, ["say hi"]).parent == modrinth / "mc-status" / "commands"
+assert common.mod_dir(found) == prism / "mc-status"
+
+# a copied instance or a restored backup is a new file with an old state in it: not the one played last
+stale = launchers / "PrismLauncher" / "instances" / "Copy of Modpack" / "minecraft" / "mc-status"
+stale.mkdir(parents=True)
+write_state(written_at=int((time.time() - 3600) * 1000))
+(stale / "state.json").write_text((game / "mc-status" / "state.json").read_text())
+os.utime(game / "mc-status" / "state.json", (time.time() - 600, time.time() - 600))
+os.utime(prism / "mc-status" / "state.json", (time.time() - 60, time.time() - 60))
+assert common.mod_dir(found) == prism / "mc-status"
+
+# Prism with its instances moved elsewhere, and the newer GDLauncher
+moved = tmp / "moved instances" / "Skyblock" / ".minecraft"
+carbon = launchers / "gdlauncher_carbon" / "data" / "instances" / "Vanilla+" / "instance"
+(launchers / "PrismLauncher" / "prismlauncher.cfg").write_text(f"[General]\nInstanceDir={moved.parent.parent}\n")
+for folder in (moved, carbon):
+    (folder / "mc-status").mkdir(parents=True)
+assert {moved, carbon} <= set(common.candidate_game_dirs(found))
+(launchers / "PrismLauncher" / "prismlauncher.cfg").write_text("InstanceDir=instances\n")
+candidates = common.candidate_game_dirs(found)
+assert prism in candidates and moved not in candidates and len(candidates) == len(set(candidates))
+
+assert common.mod_dir(config) == game / "mc-status"                   # find_instances = false
+listed = dict(config, source={"type": "mod", "find_instances": False, "game_dir": [str(game), str(tmp / "elsewhere")]})
 (tmp / "elsewhere" / "mc-status").mkdir(parents=True)
 (tmp / "elsewhere" / "mc-status" / "state.json").write_text("{}")
-assert common.mod_dir(dict(listed, source=dict(listed["source"], find_instances=False))) == tmp / "elsewhere" / "mc-status"
+assert common.mod_dir(listed) == tmp / "elsewhere" / "mc-status"
 assert common.game_dir(listed) == game                                # setup still puts the jar in the first
+for empty in ([], "", [""]):                                          # nothing listed is the launcher's own folder
+    assert common.game_dir({"source": {"game_dir": empty}}) == common.expand(common.default_game_dir())
 
 common._data_dirs = real_data_dirs
 print("INSTANCE TESTS PASSED")
