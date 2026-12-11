@@ -78,13 +78,43 @@ def confirm(question: str, default: bool = True) -> bool:
     return default if not answer else answer.startswith("y")
 
 
+class MissingProgram(FileNotFoundError):
+    """A program setup needs isn't installed. Said in a sentence rather than a traceback."""
+
+
+# Where the programs setup starts come from, for the ones a fresh machine lacks.
+NODE_PACKAGES = (
+    ("apt", "sudo apt install nodejs npm"),
+    ("dnf", "sudo dnf install nodejs npm"),
+    ("pacman", "sudo pacman -S nodejs npm"),
+    ("zypper", "sudo zypper install nodejs npm"),
+    ("brew", "brew install node"),
+    ("winget", "winget install OpenJS.NodeJS.LTS"),
+)
+
+
+def missing_program_help(name: str) -> list[str]:
+    if name in ("npx", "npm", "node"):
+        lines = [f"`{name}` isn't installed. It comes with Node.js (20 or newer), which the Cloudflare",
+                 "tool wrangler runs on: setup uses it to deploy the Worker and to store its secrets."]
+        for tool, command in NODE_PACKAGES:
+            if shutil.which(tool):
+                lines.append(f"  {command}")
+                break
+        else:
+            lines.append("  https://nodejs.org/en/download")
+        lines.append("Install it, open a new terminal, and run the same command again: setup is safe to run twice.")
+        return lines
+    return [f"`{name}` isn't installed or isn't on PATH. Install it and run the same command again."]
+
+
 def run(command: list[str], *, cwd: Path | None = None, input_text: str | None = None, capture: bool = False):
     if DRY_RUN:
         say(f"  (dry run) would run: {' '.join(command)}")
         return subprocess.CompletedProcess(command, 0, "", "")
     executable = shutil.which(command[0])
     if not executable:
-        raise FileNotFoundError(command[0])
+        raise MissingProgram(command[0])
     # wrangler prints UTF-8 (emoji, box drawing); the console's code page can't decode that
     return subprocess.run([executable, *command[1:]], cwd=cwd, input=input_text, text=True,
                           encoding="utf-8", errors="replace", capture_output=capture)
@@ -1015,4 +1045,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except MissingProgram as err:
+        for line in missing_program_help(str(err)):
+            say(line)
+        sys.exit(1)

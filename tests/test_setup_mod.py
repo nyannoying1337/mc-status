@@ -105,4 +105,21 @@ asked.clear()
 answer(None)  # an update: the default is every instance that has the jar and can load it
 assert setup.choose_mod_folders(folders, "26.4") == [prism_fabric, unknown]
 assert asked[-1] == f"{index[prism_fabric]},{index[unknown]}"
+
+# ---- a program setup needs is missing: a sentence, not a traceback
+import shutil, subprocess  # noqa: E402
+real_which, shutil.which = shutil.which, lambda name: None
+try:
+    setup.run(["npx", "wrangler"])
+    raise AssertionError("run() should refuse a program that isn't there")
+except setup.MissingProgram as err:
+    lines = setup.missing_program_help(str(err))
+    assert "Node.js" in lines[0] and "nodejs.org" in " ".join(lines) and "run the same command again" in lines[-1]
+shutil.which = lambda name: "/usr/bin/apt" if name == "apt" else None
+assert "  sudo apt install nodejs npm" in setup.missing_program_help("npx")
+assert setup.missing_program_help("gh") == ["`gh` isn't installed or isn't on PATH. Install it and run the same command again."]
+shutil.which = real_which
+done = subprocess.run([sys.executable, str(HERE.parent / "setup.py"), "invite", "--site-url", "https://example.org"],
+                      capture_output=True, text=True, env={"PATH": "/nonexistent", "HOME": str(tmp)})
+assert done.returncode == 1 and "Traceback" not in done.stderr and "Node.js" in done.stdout, done.stdout + done.stderr
 print("ALL SETUP MOD TESTS PASSED")
